@@ -84,7 +84,7 @@ enum my_keycodes {
   PKC_ADJUST_LED_BRIGHTNESS,
   PKC_BLINKY_DPI_CONFIG,
   PKC_SCROLL_TAP_HOLD,
-  PKC_RIGHT_CLICK_BOOT
+  PKC_RIGHT_CLICK
 };
 
 /* Layer names. */
@@ -222,16 +222,16 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
 // ),
 
 [LAYER_NAV_RIGHT_HANDED] = LAYOUT(
-    PKC_SCROLL_TAP_HOLD, // 0: Unten rechts – halten: scrollen, tippen: Scroll Lock
+    PKC_RIGHT_CLICK,     // 0: Unten rechts – Rechtsklick
     TG(LAYER_CONTROL),   // 1: Unten Mitte rechts – Control
     PKC_GESTURE,         // 2: Unten Mitte links – Gesture
     PKC_DRAG_LOCK,       // 3: Unten links – Drag Lock
 
-    PKC_RIGHT_CLICK_BOOT, // 4: Oben rechts – tippen: Rechtsklick, 1 s halten: Bootloader
+    PKC_SCROLL_TAP_HOLD, // 4: Oben rechts – halten: scrollen, tippen: Scroll Lock, 1 s ohne Bewegung: Bootloader
     MS_BTN1,             // 5: Oben links – Linksklick
 
     PKC_DRAG_SCROLL,     // 6: Scrollrad oben rechts – Horizontal
-    MS_BTN5              // 7: Scrollrad oben links – Vertikal
+    KC_ENT               // 7: Scrollrad oben links – Vertikal, drücken: Enter
 ),
 
 
@@ -430,8 +430,7 @@ static bool scroll_button_pressed = false;
 static bool scroll_moved_during_press = false;
 static bool other_scroll_active = false;
 static uint32_t scroll_press_time = 0;
-static bool boot_button_pressed = false;
-static uint32_t boot_press_time = 0;
+static bool right_button_pressed = false;
 
 #define SCROLL_TAP_TERM 200
 #define BOOT_HOLD_TIME 1000
@@ -440,14 +439,10 @@ static void update_drag_scroll(void) {
   is_drag_scroll = scroll_lock_active || scroll_button_pressed || other_scroll_active;
 }
 
-static void tap_right_button(void) {
+static void handle_right_button(bool pressed) {
   report_mouse_t report = pointing_device_get_report();
-  report.buttons = pointing_device_handle_buttons(report.buttons, true, POINTING_DEVICE_BUTTON2);
-  pointing_device_set_report(report);
-  pointing_device_send();
-
-  report = pointing_device_get_report();
-  report.buttons = pointing_device_handle_buttons(report.buttons, false, POINTING_DEVICE_BUTTON2);
+  right_button_pressed = pressed;
+  report.buttons = pointing_device_handle_buttons(report.buttons, pressed, POINTING_DEVICE_BUTTON2);
   pointing_device_set_report(report);
   pointing_device_send();
 }
@@ -458,31 +453,22 @@ static void handle_scroll_button(bool pressed) {
     scroll_moved_during_press = false;
     scroll_button_pressed = true;
   } else {
+    bool boot_requested = scroll_button_pressed && !scroll_moved_during_press &&
+                          timer_elapsed32(scroll_press_time) >= BOOT_HOLD_TIME;
     if (scroll_button_pressed && timer_elapsed32(scroll_press_time) < SCROLL_TAP_TERM && !scroll_moved_during_press) {
       scroll_lock_active = !scroll_lock_active;
     }
     scroll_button_pressed = false;
+    if (boot_requested) {
+      reset_keyboard();
+    }
   }
   update_drag_scroll();
 }
 
-static void handle_boot_button(bool pressed) {
-  if (pressed) {
-    boot_press_time = timer_read32();
-    boot_button_pressed = true;
-  } else if (boot_button_pressed) {
-    boot_button_pressed = false;
-    if (timer_elapsed32(boot_press_time) >= BOOT_HOLD_TIME) {
-      reset_keyboard();
-    } else {
-      tap_right_button();
-    }
-  }
-}
-
 void matrix_scan_user(void) {
-  if (boot_button_pressed && timer_elapsed32(boot_press_time) >= BOOT_HOLD_TIME) {
-    boot_button_pressed = false;
+  if (scroll_button_pressed && !scroll_moved_during_press &&
+      timer_elapsed32(scroll_press_time) >= BOOT_HOLD_TIME) {
     reset_keyboard();
   }
 }
@@ -498,15 +484,24 @@ bool process_record_user(uint16_t keycode, keyrecord_t* record) {
   /* Keep the two right-side buttons independent of a saved VIA keymap. */
   if (record->event.key.row == 0 &&
       (get_highest_layer(layer_state) == LAYER_NAV_RIGHT_HANDED ||
-       scroll_button_pressed || boot_button_pressed)) {
+       scroll_button_pressed || right_button_pressed)) {
     if (record->event.key.col == 0) { // Upper right after 180-degree rotation.
-      handle_boot_button(record->event.pressed);
-      return false;
-    }
-    if (record->event.key.col == 1) { // Lower right after 180-degree rotation.
       handle_scroll_button(record->event.pressed);
       return false;
     }
+    if (record->event.key.col == 1) { // Lower right after 180-degree rotation.
+      handle_right_button(record->event.pressed);
+      return false;
+    }
+  }
+
+  /* Keep the vertical wheel press independent of a saved VIA keymap. */
+  if (record->event.key.row == 0 && record->event.key.col == 7 &&
+      get_highest_layer(layer_state) == LAYER_NAV_RIGHT_HANDED) {
+    if (record->event.pressed) {
+      tap_code(KC_ENT);
+    }
+    return false;
   }
 
   /* The outer left button is matrix (0,5) after the 180-degree rotation.
@@ -534,8 +529,8 @@ bool process_record_user(uint16_t keycode, keyrecord_t* record) {
     case PKC_SCROLL_TAP_HOLD:
       handle_scroll_button(record->event.pressed);
       return false;
-    case PKC_RIGHT_CLICK_BOOT:
-      handle_boot_button(record->event.pressed);
+    case PKC_RIGHT_CLICK:
+      handle_right_button(record->event.pressed);
       return false;
     case PKC_TGL_MIRROR:
       if (record->event.pressed) {
@@ -955,6 +950,38 @@ mouse_report.buttons = pointing_device_handle_buttons(
       }
     }
 
+  }
+  
+
+  // Drag Scroll acceleration
+  // Slow ball movement = precise scrolling
+  // Fast ball movement = faster scrolling
+  if (is_drag_scroll) {
+      int16_t x = mouse_report.x;
+      int16_t y = mouse_report.y;
+
+      int16_t abs_x = abs(x);
+      int16_t abs_y = abs(y);
+      int16_t speed = abs_x > abs_y ? abs_x : abs_y;
+
+      int16_t factor = 1;
+
+      if (speed >= 15) {
+          factor = 3;
+      } else if (speed >= 5) {
+          factor = 2;
+      }
+
+      x *= factor;
+      y *= factor;
+
+      if (x > 127) x = 127;
+      if (x < -127) x = -127;
+      if (y > 127) y = 127;
+      if (y < -127) y = -127;
+
+      mouse_report.x = x;
+      mouse_report.y = y;
   }
 
   return mouse_report;

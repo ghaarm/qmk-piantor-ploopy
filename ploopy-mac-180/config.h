@@ -23,4 +23,11 @@
 //#define POINTING_DEVICE_INVERT_X
 //#define POINTING_DEVICE_INVERT_Y
 
+// Trackball scrolling: override the A+ defaults (H 1.0, V 0.3).
+#undef PLOOPY_DRAGSCROLL_DIVISOR_H
+#undef PLOOPY_DRAGSCROLL_DIVISOR_V
+// Trackball scrolling Geschwindigkeit, desto größer desto langsamer
+#define PLOOPY_DRAGSCROLL_DIVISOR_H 24.0
+#define PLOOPY_DRAGSCROLL_DIVISOR_V 24.0
+
 #define RGBLIGHT_LAYERS_OVERRIDE_RGB_OFF
