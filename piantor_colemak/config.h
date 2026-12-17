@@ -23,6 +23,9 @@
 // #define UNICODE_KEY_MAC
 
 #define TAPPING_TERM 150  // Zeit (in ms), um zwischen Tap und Hold zu unterscheiden
+#define TAPPING_TERM_PER_KEY
+#define HOLD_ON_OTHER_KEY_PRESS_PER_KEY
+#define QUICK_TAP_TERM_PER_KEY
 // #define PERMISSIVE_HOLD  // Erlaubt das Halten von Mod-Taps auch nach Ablauf des Tapping-Terms
 #define COMBO_TERM 500
 #define COMBO_MUST_HOLD_MODS
